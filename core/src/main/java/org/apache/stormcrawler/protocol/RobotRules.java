@@ -19,6 +19,7 @@ package org.apache.stormcrawler.protocol;
 
 import crawlercommons.robots.BaseRobotRules;
 import java.net.URL;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -30,6 +31,7 @@ public class RobotRules extends crawlercommons.robots.BaseRobotRules {
 
     private final BaseRobotRules base;
     private int[] bytesFetched = new int[] {};
+    private List<RobotsTxtFetch> fetches = Collections.emptyList();
 
     public RobotRules(BaseRobotRules base) {
         this.base = base;
@@ -74,6 +76,24 @@ public class RobotRules extends crawlercommons.robots.BaseRobotRules {
     /** Returns the number of bytes fetched per request when not cached. */
     public void setContentLengthFetched(int[] bytesFetched) {
         this.bytesFetched = bytesFetched;
+    }
+
+    /**
+     * Returns the robots.txt responses captured while resolving these rules, in the order they were
+     * requested, so that they can be archived.
+     *
+     * <p>The list is empty unless {@code http.robots.capture} is enabled, and it is always empty
+     * for rules served from the cache: the responses are deliberately not retained by the caches,
+     * which are shared by the whole worker, so each robots.txt is archived once per actual network
+     * fetch.
+     */
+    public List<RobotsTxtFetch> getFetches() {
+        return fetches;
+    }
+
+    /** Sets the robots.txt responses captured while resolving these rules. */
+    public void setFetches(List<RobotsTxtFetch> fetches) {
+        this.fetches = fetches == null ? Collections.emptyList() : fetches;
     }
 
     @Override
