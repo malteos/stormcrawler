@@ -40,6 +40,13 @@ public class Constants {
 
     public static final String StatusStreamName = "status";
 
+    /**
+     * Stream on which the fetcher bolts emit the robots.txt responses they fetched, so that they
+     * can be archived. Carries the same fields as the default stream (url, content, metadata) and
+     * is only populated when {@code http.robots.capture} is enabled.
+     */
+    public static final String RobotsStreamName = "robots";
+
     public static final String DELETION_STREAM_NAME = "deletion";
 
     public static final String AllowRedirParamName = "redirections.allowed";

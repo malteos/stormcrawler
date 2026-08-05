@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -66,7 +67,9 @@ import org.apache.stormcrawler.protocol.Protocol;
 import org.apache.stormcrawler.protocol.ProtocolFactory;
 import org.apache.stormcrawler.protocol.ProtocolResponse;
 import org.apache.stormcrawler.protocol.RobotRules;
+import org.apache.stormcrawler.protocol.RobotsTxtFetch;
 import org.apache.stormcrawler.util.ConfUtils;
+import org.apache.stormcrawler.util.RobotsTxtCaptureFilter;
 import org.apache.stormcrawler.util.URLUtil;
 import org.slf4j.LoggerFactory;
 
@@ -115,6 +118,9 @@ public class FetcherBolt extends StatusEmitterBolt {
     private ScopedReducedMetric averagedMetrics;
 
     private ProtocolFactory protocolFactory;
+
+    /** Decides which of the captured robots.txt responses are emitted for archiving. */
+    private RobotsTxtCaptureFilter robotsCaptureFilter;
 
     private int taskId = -1;
 
@@ -608,6 +614,15 @@ public class FetcherBolt extends StatusEmitterBolt {
                         eventCounter.scope("robots.fetched").incrBy(1);
                     }
 
+                    /*
+                     * Emit the robots.txt responses before the checks below: a URL denied by
+                     * robots.txt or skipped because of its crawl delay is exactly the case where
+                     * having the robots.txt on record matters.
+                     */
+                    if (rules instanceof RobotRules) {
+                        emitRobotsTxt(fit.tuple, ((RobotRules) rules).getFetches());
+                    }
+
                     // autodiscovery of sitemaps
                     // the sitemaps will be sent down the topology
                     // if the robot file did not come from the cache
@@ -910,6 +925,29 @@ public class FetcherBolt extends StatusEmitterBolt {
                 }
             }
         }
+
+        /**
+         * Emits the robots.txt responses captured while resolving the rules, so that they can be
+         * archived. The list is empty unless {@code http.robots.capture} is enabled and the rules
+         * were fetched rather than served from the cache.
+         */
+        private void emitRobotsTxt(Tuple anchor, List<RobotsTxtFetch> fetches) {
+            for (RobotsTxtFetch fetch : fetches) {
+                if (!robotsCaptureFilter.isAllowed(fetch, protocolFactory)) {
+                    eventCounter.scope("robots.capture.filtered").incrBy(1);
+                    continue;
+                }
+                Metadata md = new Metadata();
+                md.putAll(fetch.getMetadata(), protocolMetadataPrefix);
+                md.setValue("fetch.statusCode", Integer.toString(fetch.getStatusCode()));
+                md.setValue("fetch.byteLength", Integer.toString(fetch.getContent().length));
+                collector.emit(
+                        Constants.RobotsStreamName,
+                        anchor,
+                        new Values(fetch.getUrl(), fetch.getContent(), md));
+                eventCounter.scope("robots.captured").incrBy(1);
+            }
+        }
     }
 
     private void checkConfiguration(Config stormConf) {
@@ -977,6 +1015,9 @@ public class FetcherBolt extends StatusEmitterBolt {
 
         protocolFactory = ProtocolFactory.getInstance(conf);
 
+        robotsCaptureFilter = new RobotsTxtCaptureFilter();
+        robotsCaptureFilter.configure(stormConf);
+
         this.fetchQueues = new FetchItemQueues(conf);
 
         this.taskId = context.getThisTaskId();
@@ -1025,12 +1066,17 @@ public class FetcherBolt extends StatusEmitterBolt {
     public void declareOutputFields(OutputFieldsDeclarer declarer) {
         super.declareOutputFields(declarer);
         declarer.declare(new Fields("url", "content", "metadata"));
+        declarer.declareStream(
+                Constants.RobotsStreamName, new Fields("url", "content", "metadata"));
     }
 
     @Override
     public void cleanup() {
         super.cleanup();
         protocolFactory.cleanup();
+        if (robotsCaptureFilter != null) {
+            robotsCaptureFilter.cleanup();
+        }
     }
 
     @Override

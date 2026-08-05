@@ -40,9 +40,20 @@ import org.apache.stormcrawler.util.URLUtil;
  */
 public class HttpRobotRulesParser extends RobotRulesParser {
 
+    /**
+     * Parameter name to enable the capture of the robots.txt responses, so that they can be
+     * archived further down the topology. Disabled by default.
+     *
+     * @see RobotsTxtFetch
+     */
+    public static final String CAPTURE_PARAM_KEY = "http.robots.capture";
+
     protected boolean allowForbidden = true;
 
     protected boolean allow5xx = false;
+
+    /** Whether to keep the robots.txt responses so that they can be archived. */
+    protected boolean captureRobotsTxt = false;
 
     protected Metadata fetchRobotsMd;
 
@@ -63,6 +74,7 @@ public class HttpRobotRulesParser extends RobotRulesParser {
         int robotsTxtContentLimit = ConfUtils.getInt(conf, "http.robots.content.limit", -1);
         fetchRobotsMd.addValue("http.content.limit", Integer.toString(robotsTxtContentLimit));
         allow5xx = ConfUtils.getBoolean(conf, "http.robots.5xx.allow", false);
+        captureRobotsTxt = ConfUtils.getBoolean(conf, CAPTURE_PARAM_KEY, false);
     }
 
     /** Compose unique key to store and access robot rules in cache for given URL. */
@@ -130,11 +142,13 @@ public class HttpRobotRulesParser extends RobotRulesParser {
 
         LOG.debug("Cache miss {} for {}", cacheKey, url);
         List<Integer> bytesFetched = new LinkedList<>();
+        List<RobotsTxtFetch> captured = new LinkedList<>();
         try {
             robotsUrl = URLUtil.resolveUrl(url, "/robots.txt");
             ProtocolResponse response = http.getProtocolOutput(robotsUrl.toString(), fetchRobotsMd);
             int code = response.getStatusCode();
             bytesFetched.add(response.getContent() != null ? response.getContent().length : 0);
+            capture(captured, robotsUrl, response);
 
             // According to RFC9309, the crawler should follow at least 5 consecutive redirects
             // to get the robots.txt file.
@@ -167,7 +181,17 @@ public class HttpRobotRulesParser extends RobotRulesParser {
                                     keyredir,
                                     cacheKey);
                             CACHE.put(cacheKey, cachedRediRobotRules);
-                            return cachedRediRobotRules;
+                            /*
+                             * The rules come from the cache but the redirect(s) leading here were
+                             * fetched, so they still need to be archived. Hand them out on a copy:
+                             * the cached instance is shared and must stay free of payloads.
+                             */
+                            if (captured.isEmpty()) {
+                                return cachedRediRobotRules;
+                            }
+                            RobotRules redirected = new RobotRules(cachedRediRobotRules);
+                            redirected.setFetches(captured);
+                            return redirected;
                         } else {
                             // Remember the target host/authority, we can cache the rules, too.
                             redirectCacheKeys.add(keyredir);
@@ -184,6 +208,7 @@ public class HttpRobotRulesParser extends RobotRulesParser {
                     code = response.getStatusCode();
                     bytesFetched.add(
                             response.getContent() != null ? response.getContent().length : 0);
+                    capture(captured, redir, response);
                 } else {
                     LOG.debug("Got redirect response {} for robots {} without location", code, url);
                     break;
@@ -242,8 +267,30 @@ public class HttpRobotRulesParser extends RobotRulesParser {
             cacheToUse.put(keyredir, cached);
         }
 
+        /*
+         * The captured responses are attached to the returned instance only, never to the one put
+         * into the caches above: those are static and shared by the whole worker, so retaining the
+         * payloads there would both leak memory and archive a robots.txt once per URL consulting it
+         * rather than once per fetch.
+         */
         RobotRules live = new RobotRules(robotRules);
         live.setContentLengthFetched(Ints.toArray(bytesFetched));
+        live.setFetches(captured);
         return live;
+    }
+
+    /**
+     * Adds a robots.txt response to the list of responses to archive, if capturing is enabled.
+     *
+     * @param captured list to append to
+     * @param requested the URL which was requested
+     * @param response the response received
+     */
+    protected void capture(
+            List<RobotsTxtFetch> captured, URL requested, ProtocolResponse response) {
+        if (!captureRobotsTxt) {
+            return;
+        }
+        captured.add(new RobotsTxtFetch(requested.toString(), response));
     }
 }

@@ -92,6 +92,24 @@ with the status stream being used for handling redirections, restrictions by rob
 
 Both use the same xref:protocols[Protocols] implementations and xref:urlfilters[URLFilters] to control the redirections.
 
+[[robotstxt-capture]]
+=== Archiving the robots.txt files
+
+By default the `robots.txt` files fetched to obtain the crawl rules are parsed and then discarded. Setting `http.robots.capture` to `true` makes the fetcher bolts keep the responses and emit them on an additional stream, declared as
+
+[source,java]
+----
+declarer.declareStream(
+        org.apache.stormcrawler.Constants.RobotsStreamName,
+        new Fields("url", "content", "metadata"));
+----
+
+Since the fields are the same as those of the default stream, the stream can be connected directly to a WARC bolt to store the `robots.txt` files in their own WARC files, next to the ones holding the fetched pages.
+
+Every HTTP response received while resolving the rules is emitted: unsuccessful ones as well as the individual hops of a redirect chain, each under its own URL. Responses are emitted before a URL is checked against the rules, so that the `robots.txt` of a URL which ends up being denied is archived too. Rules served from the robots.txt cache are not emitted again, i.e. a `robots.txt` is emitted once per fetch and not once per URL consulting it.
+
+Which of the captured responses are archived can be restricted further with `http.robots.capture.filter.url`, `http.robots.capture.filter.mime` and `http.robots.capture.check.robots`, see `crawler-default.yaml`. These matter mostly for responses obtained by following a redirect, which may come from a different host or from a path other than `/robots.txt`.
+
 The **FetcherBolt** has an internal set of queues where the incoming URLs are placed based on their hostname/domain/IP (see config `fetcher.queue.mode`) and a number of **FetchingThreads** (config `fetcher.threads.number` – 10 by default) which pull the URLs to fetch from the **FetchQueues**. When doing so, they make sure that a minimal amount of time (set with `fetcher.server.delay` – default 1 sec) has passed since the previous URL was fetched from the same queue. This mechanism ensures that we can control the rate at which requests are sent to the servers. A **FetchQueue** can also be used by more than one **FetchingThread** at a time (in which case `fetcher.server.min.delay` is used), based on the value of `fetcher.threads.per.queue`.
 
 Incoming tuples spend very little time in the link:https://github.com/apache/stormcrawler/blob/main/core/src/main/java/org/apache/stormcrawler/bolt/FetcherBolt.java#L768[execute] method of the **FetcherBolt** as they are put in the FetchQueues, which is why you'll find that the value of **Execute latency** in the Storm UI is pretty low. They get acked later on, after they've been fetched. The metric to watch for in the Storm UI is **Process latency**.

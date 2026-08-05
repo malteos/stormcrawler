@@ -185,6 +185,28 @@ config:
   # http.robots.content.limit: 524288  # 512 kiB
   http.robots.content.limit: -1  # default same as http.content.limit
 
+  # Keep the robots.txt responses so that they can be archived, e.g. written to
+  # their own WARC files. When enabled, the fetcher bolts emit every robots.txt
+  # response they fetched - including redirects and error responses - on the
+  # "robots" stream, with the same fields as the default stream. Responses served
+  # from the robots.txt cache are not emitted again.
+  http.robots.capture: false
+
+  # Optional restrictions on which of the captured responses are archived. They
+  # matter because redirects are followed when fetching a robots.txt file, so the
+  # response archived may come from another host or another path.
+  # skip a response whose URL is rejected by the URL filters
+  http.robots.capture.filter.url: false
+  # apply the URL filters also to URLs whose path is "/robots.txt", which RFC 9309
+  # considers implicitly allowed
+  http.robots.capture.filter.url.always: false
+  # skip a successful response whose media type is not in the accept list below
+  http.robots.capture.filter.mime: false
+  http.robots.capture.filter.mime.accept: "text/plain,text/x-robots"
+  # check that a robots.txt redirected to a URL which is not a "/robots.txt" may
+  # be fetched according to the robots.txt rules of its own host
+  http.robots.capture.check.robots: false
+
   # Implementation of RobotRulesParser used by the HTTP protocol implementations
   # to fetch and parse robots.txt. Override to plug in custom robots.txt
   # directive handling (e.g. parsing extensions not supported by crawler-commons).
